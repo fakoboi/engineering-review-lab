@@ -1,0 +1,8 @@
+studies/
+__pycache__/
+.venv/
+.env*
+*.pdf
+*.log
+.checks/
+synergy_cache.sqlite*

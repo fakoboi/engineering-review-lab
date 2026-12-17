@@ -1,0 +1,10 @@
+{
+  "role": "wos_screener",
+  "packet": {
+    "slot": "A",
+    "protocol": "Synthetic demo. Consider motor efficiency experiments. Missing abstracts require unclear.",
+    "tasks": [
+      {"UT": "WOS:SYNTH1", "revision": "demo", "title": "Synthetic motor experiment", "abstract": "Motor efficiency was measured at fixed load.", "keywords": "synthetic"}
+    ]
+  }
+}

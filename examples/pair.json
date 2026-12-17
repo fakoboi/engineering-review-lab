@@ -1,0 +1,44 @@
+{
+  "synthetic_insulation": {
+    "baseline": {
+      "study": "Synthetic rig",
+      "method": "bench",
+      "specimen": "motor A",
+      "geometry": "housing A",
+      "load": "1 kW",
+      "initial": "20 degC",
+      "environment": "room 20 degC",
+      "control": "constant speed",
+      "window": "0-60 s",
+      "metric": "peak temperature",
+      "location": "surface",
+      "unit": "degC",
+      "feature": "absent",
+      "series": "A",
+      "locator": "Synthetic Table 1"
+    },
+    "intervention": {
+      "study": "Synthetic rig",
+      "method": "bench",
+      "specimen": "motor A",
+      "geometry": "housing A",
+      "load": "1 kW",
+      "initial": "20 degC",
+      "environment": "room 20 degC",
+      "control": "constant speed",
+      "window": "0-60 s",
+      "metric": "peak temperature",
+      "location": "surface",
+      "unit": "degC",
+      "feature": "present",
+      "series": "B",
+      "locator": "Synthetic Table 1"
+    },
+    "observations": [
+      {
+        "locator": "Synthetic Table 1",
+        "direction": "lower"
+      }
+    ]
+  }
+}

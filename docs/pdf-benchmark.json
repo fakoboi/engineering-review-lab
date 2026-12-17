@@ -1,0 +1,135 @@
+{
+  "synthetic": {
+    "annotation": "Manually specified fixture expectations for page 2. Unspecified plus/minus quantities. Power bars read from a linear axis.",
+    "regions": [
+      {
+        "kind": "text",
+        "page": 2,
+        "anchor": "Temperature",
+        "target_unit": "K"
+      },
+      {
+        "kind": "text",
+        "page": 2,
+        "anchor": "Delay",
+        "target_unit": "s"
+      },
+      {
+        "kind": "table",
+        "page": 2,
+        "anchor": "Table 1",
+        "header": "Force",
+        "end": "Figure 1",
+        "columns": [
+          17,
+          45
+        ],
+        "target_unit": "kN"
+      },
+      {
+        "kind": "bar",
+        "page": 2,
+        "anchor": "Figure 1",
+        "axis": "Power",
+        "scale": "linear",
+        "ticks": [
+          0,
+          100
+        ],
+        "plot": [
+          100,
+          100,
+          470,
+          300
+        ],
+        "labels": [
+          "Motor A",
+          "Motor B",
+          "Motor C"
+        ]
+      }
+    ],
+    "fields": [
+      "kind",
+      "value",
+      "unit",
+      "uncertainty",
+      "converted",
+      "target_unit",
+      "converted_uncertainty",
+      "label"
+    ],
+    "labels": [
+      [
+        "text",
+        "-5",
+        "degC",
+        "0.5",
+        "268.15",
+        "K",
+        "0.5",
+        null
+      ],
+      [
+        "text",
+        "2.5e2",
+        "ms",
+        "2",
+        "0.25",
+        "s",
+        "0.002",
+        null
+      ],
+      [
+        "table",
+        "1500",
+        "N",
+        "30",
+        "1.5",
+        "kN",
+        "0.03",
+        "Frame A"
+      ],
+      [
+        "table",
+        "2000",
+        "N",
+        "40",
+        "2",
+        "kN",
+        "0.04",
+        "Frame B"
+      ],
+      [
+        "bar",
+        "25",
+        "W",
+        null,
+        "25",
+        "W",
+        null,
+        "Motor A"
+      ],
+      [
+        "bar",
+        "75",
+        "W",
+        null,
+        "75",
+        "W",
+        null,
+        "Motor B"
+      ],
+      [
+        "bar",
+        "50",
+        "W",
+        null,
+        "50",
+        "W",
+        null,
+        "Motor C"
+      ]
+    ]
+  }
+}
