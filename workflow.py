@@ -10,6 +10,14 @@ from pathlib import Path
 import review
 
 
+def batch_plan(count, limit):
+    if count < 0 or limit < 1:
+        raise ValueError("Invalid count or limit")
+    sessions = (count + limit - 1) // limit
+    return dict(pending=count, sessions=sessions,
+                next_size=(count + sessions - 1) // sessions if sessions else 0)
+
+
 def digest(obj):
     data = json.dumps(obj, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
     return hashlib.sha256(data.encode("utf8")).hexdigest()
@@ -88,6 +96,10 @@ class Workflow:
             "SELECT payload FROM events WHERE ut=? AND revision=? AND role=?",
             (uid, rev, role)).fetchone()
         return json.loads(row[0]) if row else None
+
+    def plan(self, limit):
+        counts = Counter(slot for state in self.status() for slot in state.get("missing", []))
+        return {slot: batch_plan(counts[slot], limit) for slot in "AB"}
 
     def save(self, uid, rev, role, data):
         old = self.get(uid, rev, role)
@@ -192,7 +204,9 @@ def main():
     subs.add_parser("history").add_argument("uid")
     tasks = subs.add_parser("tasks")
     tasks.add_argument("slot", choices=["A", "B"])
-    tasks.add_argument("--limit", type=int, default=20)
+    tasks.add_argument("--limit", type=int)
+    tasks.add_argument("--balanced", action="store_true")
+    subs.add_parser("plan").add_argument("--limit", type=int, default=10)
     submit = subs.add_parser("submit")
     submit.add_argument("slot", choices=["A", "B"])
     submit.add_argument("file", type=Path)
@@ -208,8 +222,15 @@ def main():
     with Workflow(path) as flow:
         if args.action == "history":
             output = flow.history(args.uid)
+        elif args.action == "plan":
+            output = flow.plan(args.limit)
+        elif args.action == "tasks" and args.balanced:
+            size = flow.plan(10 if args.limit is None else args.limit)[args.slot]["next_size"]
+            output = flow.tasks(args.slot, size) if size else dict(slot=args.slot,tasks=[])
+            print(json.dumps(output, ensure_ascii=False, separators=(",", ":")))
+            return
         elif args.action == "tasks":
-            output = flow.tasks(args.slot, args.limit)
+            output = flow.tasks(args.slot, 20 if args.limit is None else args.limit)
         elif args.action == "submit":
             flow.submit(args.slot, json.loads(args.file.read_text(encoding="utf-8-sig")))
             output = {"accepted": args.slot}

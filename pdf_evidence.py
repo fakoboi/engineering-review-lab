@@ -195,6 +195,29 @@ def extract(data, specs):
     return dict(pdf_sha256=sha256(data).hexdigest(), regions=specs, proposals=rows)
 
 
+def find_pages(data, terms):
+    """Local navigation only. Never infer eligibility from a missing match."""
+    def normalize(text):
+        return " ".join(text.casefold().split())
+
+    if not terms or not all(isinstance(t, str) and normalize(t) for t in terms):
+        raise ValueError("Supply nonempty literal search terms")
+    reader = PdfReader(BytesIO(data))
+    if reader.is_encrypted:
+        raise ValueError("Provide an unencrypted PDF")
+    hits = {normalize(t): [] for t in terms}
+    blank = []
+    for number, page in enumerate(reader.pages, 1):
+        text = normalize(page.extract_text() or "")
+        if not text:
+            blank.append(number)
+        for term in hits:
+            if term in text:
+                hits[term].append(number)
+    return dict(pdf_sha256=sha256(data).hexdigest(), pages=len(reader.pages),
+                matches=hits, no_text=blank, purpose="navigation_only")
+
+
 def local_pdf(path, name):
     folder = (path / "pdf").resolve()
     pdf = (folder / name).resolve()
@@ -225,13 +248,17 @@ def main():
     parser.add_argument("pdf")
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--inspect", type=int, metavar="PAGE")
+    group.add_argument("--find", nargs="+", metavar="TERM", help="Return page numbers only")
     group.add_argument("--regions", type=Path)
     parser.add_argument("--ut")
     args = parser.parse_args()
     if not re.fullmatch("[a-z0-9][a-z0-9_-]{0,63}", args.project):
         parser.error("Invalid project slug")
     path = review.ROOT / args.project
-    if args.inspect is not None:
+    if args.find:
+        result = find_pages(local_pdf(path, args.pdf).read_bytes(), args.find)
+        print(json.dumps(result, ensure_ascii=False, separators=(",", ":")))
+    elif args.inspect is not None:
         reader = PdfReader(local_pdf(path, args.pdf))
         if not 1 <= args.inspect <= len(reader.pages):
             parser.error("Page out of bounds")

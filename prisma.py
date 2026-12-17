@@ -87,6 +87,37 @@ def reconcile(manifest, searches):
     return sum(sizes.values())
 
 
+def search_coverage(runs, searches, protocol_digest):
+    """Check a session's disjoint input sets, excluding diagnostic queries."""
+    inputs, labels = {}, set()
+    fields = ("date", "database", "indexes", "filters")
+    for run in runs:
+        label = (run.get("label") or "").strip()
+        role = run.get("role")
+        if (not label or label in labels or run.get("protocol") != protocol_digest
+                or role not in ("input", "check")
+                or not re.fullmatch(r"0|[1-9][0-9]*", run.get("hits") or "")
+                or any(not (run.get(k) or "").strip() for k in (*fields, "expanded_query"))):
+            raise ValueError(f"Invalid search run: {label}")
+        labels.add(label)
+        if role == "input":
+            key = tuple(run[k] for k in fields) + (run["expanded_query"],)
+            if key in inputs:
+                raise ValueError("Duplicate search input")
+            inputs[key] = (label, int(run["hits"]))
+    if not inputs:
+        raise ValueError("Missing input search definitions")
+    seen = set()
+    for row in searches:
+        key = tuple(row[k] for k in fields) + (row["query"],)
+        if key not in inputs or inputs[key][1] != int(row["hits"]):
+            raise ValueError(f"Export does not match search runs: {row['file']}")
+        seen.add(key)
+    return dict(expected=sum(count for _, count in inputs.values()),
+                imported=sum(inputs[key][1] for key in seen),
+                missing=sorted(label for key, (label, count) in inputs.items() if count and key not in seen))
+
+
 def selection(uids, decisions, links):
     stages = {}
     for row in decisions:
@@ -143,8 +174,16 @@ def report(path, final=False):
     if any(f["field"].startswith("conflict_") for f in flags):
         raise ValueError("Resolve conflicting UT metadata")
     read = lambda name: review.read_table(path / name)
-    total = reconcile(read("generated/manifest.csv"), read("searches.csv"))
+    searches = read("searches.csv")
+    total = reconcile(read("generated/manifest.csv"), searches)
     result = selection(set(records), read("decisions.csv"), read("reports.csv"))
+    if (path / "search-runs.csv").exists():
+        coverage = search_coverage(read("search-runs.csv"), searches, protocol["digest"])
+        if total != len(records):
+            raise ValueError("Repeated UT in declared disjoint search inputs")
+        if final and coverage["missing"]:
+            raise ValueError("Missing search runs: " + ", ".join(coverage["missing"]))
+        result["coverage"] = coverage
     if final and result["pending"]:
         raise ValueError(f"Pending PRISMA decisions: {result['pending']}")
     if final:

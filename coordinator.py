@@ -35,7 +35,7 @@ def connection(path):
         db.close()
 
 
-def dispatch(path, role=None, now=None, *, host=None, model=None):
+def dispatch(path, role=None, now=None, *, host=None, model=None, ready_only=False):
     """Lease one task. Expired leases count toward the same persistent budget."""
     if bool(host) != bool(model) or (host and host not in ("codex", "claude", "gemini", "opencode")):
         raise ValueError("Specify both host and model or neither")
@@ -43,8 +43,13 @@ def dispatch(path, role=None, now=None, *, host=None, model=None):
     with connection(path) as db:
         db.execute("UPDATE attempts SET status='expired' WHERE status='active' AND expires<=?", (now,))
         held = []
+        awaiting = []
         for task in jobs(path):
             if role and task["role"] != role:
+                continue
+            if (ready_only and task["role"] in ("wos_auditor", "wos_extractor")
+                    and not task["packet"].get("source_excerpts")):
+                awaiting.append(dict(UT=task["UT"], role=task["role"]))
                 continue
             key = digest(task)
             previous = db.execute("SELECT * FROM attempts WHERE job=? ORDER BY number DESC LIMIT 1",
@@ -63,7 +68,10 @@ def dispatch(path, role=None, now=None, *, host=None, model=None):
             db.execute("INSERT INTO usage(token, host, model) VALUES(?,?,?)", (token, host, model))
             return dict(task, host=host, model=model, token=token, attempt=number, expires=now + LEASE_SECONDS,
                         previous_error=previous["result"] if previous else None)
-        return dict(task=None, exhausted=held)
+        result = dict(task=None, exhausted=held)
+        if ready_only:
+            result["awaiting_source"] = awaiting
+        return result
 
 
 def accept(path, task, result):
@@ -150,6 +158,8 @@ def main():
     lease.add_argument("--role")
     lease.add_argument("--host")
     lease.add_argument("--model")
+    lease.add_argument("--ready-only", action="store_true",
+                       help="Defer extraction and audit jobs without approved source excerpts")
     complete = sub.add_parser("finish")
     complete.add_argument("token")
     complete.add_argument("file", type=Path)
@@ -172,7 +182,7 @@ def main():
     elif args.action == "usage":
         out = usage(path)
     elif args.action == "next":
-        out = dispatch(path, args.role, host=args.host, model=args.model)
+        out = dispatch(path, args.role, host=args.host, model=args.model, ready_only=args.ready_only)
     elif args.action == "fail":
         out = finish(path, args.token, error=args.error, **accounting)
     else:

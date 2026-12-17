@@ -58,7 +58,9 @@ def executable(host):
     return path
 
 
-def invoke_synthetic(host, text, folder, local_port=None):
+def invoke_synthetic(host, text, folder, local_port=None, *, lean=False):
+    if lean and host != "codex":
+        raise ValueError("Lean mode requires Codex")
     binary = executable(host)
     env = {k: v for k, v in os.environ.items() if k not in
            ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")}
@@ -74,9 +76,11 @@ def invoke_synthetic(host, text, folder, local_port=None):
             args.extend(["--bare", "--model", "qwen3-local", "--system-prompt",
                          "Classify each record according to the protocol. Return only JSON."])
     elif host == "codex":
+        options = (["--disable", "apps", "--disable", "plugins",
+                    "-c", 'web_search="disabled"'] if lean else [])
         args = ["exec", "--ephemeral", "--ignore-user-config", "--ignore-rules",
                 "--disable", "shell_tool", "--sandbox", "read-only", "--skip-git-repo-check",
-                "--json", "-"]
+                *options, "--json", "-"]
     else:
         raise ValueError("Live synthetic runner supports Codex and Claude only")
     proc = subprocess.run([binary, *args], input=text, cwd=folder, env=env,
@@ -98,7 +102,12 @@ def invoke_synthetic(host, text, folder, local_port=None):
         answer = messages[-1]
         usage = next((e["usage"] for e in events if e.get("type") == "turn.completed"), {})
         cost = None
+    cached = usage.get("cached_input_tokens") if host == "codex" else None
+    total = usage.get("input_tokens")
+    uncached = (total - cached if type(total) is int and type(cached) is int
+                and 0 <= cached <= total else None)
     return json.loads(answer), dict(version=version, backend="local" if local_port else "subscription",
+                                    lean=lean, cached_input_tokens=cached, uncached_input_tokens=uncached,
                                     input_tokens=usage.get("input_tokens"),
                                     output_tokens=usage.get("output_tokens"),
                                     reported_cost_usd=cost)
