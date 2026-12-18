@@ -4,7 +4,7 @@ import json
 import re
 from pathlib import Path
 
-MARKER = re.compile(r"\[\[(E[1-9]\d*)\]\]")
+MARKER = re.compile(r"\[\[([EBMC][1-9]\d*)\]\]")
 NUMBER = re.compile(r"(?<!\w)[+−-]?\d+(?:[.,]\d+)?(?:[eE][+-]?\d+)?")
 REVIEW_FIELDS = "digest verdict reviewer source_note numeric_note".split()
 
@@ -46,13 +46,27 @@ def file_hash(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def support_errors(path, draft):
+    import support
+    try:
+        support.resolve(path, draft)
+    except (ValueError, OSError, KeyError) as error:
+        return [str(error)]
+    return []
+
+
 def candidates(path: Path):
     import review
+    import support
 
     records, _ = review.imported(path)
     evidence = {row["id"]: row for row in review.read_table(path / "evidence.csv")}
     draft = (path / "draft.md").read_text(encoding="utf-8-sig")
     inputs = [path / p for p in ("protocol.md", "decisions.csv", "measurements.csv")]
+    if any(not ref.startswith("E") for ref in MARKER.findall(draft)):
+        evidence.update(support.rows(path))
+        inputs.extend(path / name for name in ("support.csv", "search-runs.csv", "generated/manifest.csv")
+                      if (path / name).is_file())
     if (path / "excerpts.csv").is_file():
         inputs.append(path / "excerpts.csv")
     if (path / "integrity").exists():

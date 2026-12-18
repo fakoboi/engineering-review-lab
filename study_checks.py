@@ -22,13 +22,20 @@ def check_inventory(expected, actual):
 
 def check_study(path):
     matched.gate(path)
+    if (path / "research.json").exists():
+        if not (path / "peer-review.json").is_file() or not (path / "revisions").is_dir():
+            raise ValueError("Study requires a manuscript revision and referee configuration")
+        if not (path / "protocols").is_dir():
+            raise ValueError("Study requires a registered protocol")
     errors = review.audit(path) + claims.check(path)
     if (path / "integrity").exists():
         import integrity
         integrity.gate(path)
     if (path / "revisions").exists() or (path / "source-reviews").exists():
         import manuscript
+        import referee
         manuscript.gate(path)
+        referee.gate(path)
     if (path / "protocols").exists():
         import prisma
         protocol = prisma.current(path)

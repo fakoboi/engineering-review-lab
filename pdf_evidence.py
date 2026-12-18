@@ -1,5 +1,6 @@
 """Local, page-scoped PDF measurements. All results are proposals."""
 import argparse
+from collections import Counter
 from hashlib import sha256
 from io import BytesIO
 import json
@@ -7,6 +8,7 @@ import math
 from pathlib import Path
 import re
 import sys
+import unicodedata
 
 from pypdf import PdfReader
 
@@ -195,6 +197,78 @@ def extract(data, specs):
     return dict(pdf_sha256=sha256(data).hexdigest(), regions=specs, proposals=rows)
 
 
+VISUAL = re.compile(
+    r"\b(?P<kind>figure|fig\.?|table|tab\.)\s*"
+    r"(?P<num>S?\d+|[IVXLCDM]+)(?![\w]|\.\d)", re.I)
+
+
+def digitize_linear(ticks, pixel, radius):
+    """Estimate a point on a manually identified linear axis, never extrapolate."""
+    if len(ticks) < 3:
+        raise ValueError("Supply two endpoints and at least one intermediate tick")
+    if any(type(v) not in (int, float) or not math.isfinite(v)
+           for v in [pixel, radius, *(v for pair in ticks for v in pair)]):
+        raise ValueError("Expected finite numbers")
+    (a, low), (b, high) = ticks[0], ticks[-1]
+    if a < 0 or b <= a or low == high or radius <= 0 or not a <= pixel <= b:
+        raise ValueError("Invalid axis, radius or point outside axis")
+    slope = (high - low) / (b - a)
+    for (p, v), (q, w) in zip(ticks, ticks[1:]):
+        if q <= p or (w - v) * slope <= 0 or abs((w - low) / slope + a - q) > 1:
+            raise ValueError("Inconsistent linear calibration")
+    return dict(estimate=low + (pixel - a) * slope, pixel_radius=radius,
+                reading_margin=abs(slope) * radius, status="graph_estimate_only")
+
+
+def visual_index(pages, terms, seeds=()):
+    """Rank likely caption pages, preserving references and unsearchable pages."""
+    def norm(t):
+        return " ".join(unicodedata.normalize("NFKC", t).casefold().split())
+
+    if not terms or any(not isinstance(t, str) or not norm(t) for t in terms):
+        raise ValueError("Supply nonempty literal search terms")
+    keys = sorted({norm(t) for t in terms})
+    originals = [" ".join(unicodedata.normalize("NFKC", t).split()) for t in pages]
+    texts = [t.casefold() for t in originals]
+    seeds = set(seeds)
+    if any(type(i) is not int or not 1 <= i <= len(texts) for i in seeds):
+        raise ValueError("Seed page out of bounds")
+    refs = {}
+    for page, text in enumerate(texts, 1):
+        for m in VISUAL.finditer(text):
+            kind = "figure" if m["kind"].startswith("fig") else "table"
+            label = kind + " " + m["num"].upper()
+            tail = text[m.end():]
+            caption = bool(re.match(r"\s*[.:|–—-]", tail))
+            if kind == "table" and not caption:
+                header = rf"\bTABLE\s*{m['num'].upper()}\s+[A-Z]{{2,}}\b"
+                caption = bool(re.search(header, originals[page-1]))
+            item = refs.setdefault(label, {"pages": set(), "captions": set(), "terms": set()})
+            item["pages"].add(page)
+            if caption:
+                item["captions"].add(page)
+            context = text[max(0, m.start()-180):m.end()+260]
+            item["terms"].update(k for k in keys if k in context)
+    rows = []
+    for label, item in refs.items():
+        for page in sorted(item["captions"] or item["pages"]):
+            local = [k for k in keys if k in texts[page-1]]
+            score = len(local) + len(item["terms"]) + 2 * bool(item["captions"])
+            rows.append(dict(label=label, page=page, score=score, terms=local,
+                             nearby_terms=sorted(item["terms"]), mentions=sorted(item["pages"]),
+                             possible_caption=bool(item["captions"])))
+    rows.sort(key=lambda x: (-x["score"], x["page"], x["label"]))
+    ranked = list(dict.fromkeys(x["page"] for x in rows))
+    linked = [x["page"] for x in rows if x["page"] not in seeds and
+              x["possible_caption"] and seeds.intersection(x["mentions"])]
+    # Reserve one position for a cited visual. Keep the rest topic-ranked.
+    strongest = [p for p, _ in Counter(linked).most_common(1)]
+    extra = list(dict.fromkeys(strongest + [i for i in ranked if i not in seeds]))
+    return dict(pages=len(texts), no_text=[i for i, t in enumerate(texts, 1) if not t],
+                ranked_pages=ranked, seed_pages=sorted(seeds), additional_pages=extra,
+                locations=rows, purpose="navigation_only")
+
+
 def find_pages(data, terms):
     """Local navigation only. Never infer eligibility from a missing match."""
     def normalize(text):
@@ -249,13 +323,26 @@ def main():
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--inspect", type=int, metavar="PAGE")
     group.add_argument("--find", nargs="+", metavar="TERM", help="Return page numbers only")
+    group.add_argument("--visuals", nargs="+", metavar="TERM", help="Rank figure and table locations")
+    parser.add_argument("--seed-pages", nargs="+", type=int, help="Pages already sampled")
     group.add_argument("--regions", type=Path)
     parser.add_argument("--ut")
     args = parser.parse_args()
+    if args.seed_pages and not args.visuals:
+        parser.error("--seed-pages requires --visuals")
     if not re.fullmatch("[a-z0-9][a-z0-9_-]{0,63}", args.project):
         parser.error("Invalid project slug")
     path = review.ROOT / args.project
-    if args.find:
+    if args.visuals:
+        data = local_pdf(path, args.pdf).read_bytes()
+        reader = PdfReader(BytesIO(data))
+        if reader.is_encrypted:
+            raise ValueError("Provide an unencrypted PDF")
+        result = visual_index((page.extract_text() or "" for page in reader.pages),
+                              args.visuals, args.seed_pages or ())
+        result["pdf_sha256"] = sha256(data).hexdigest()
+        print(json.dumps(result, ensure_ascii=False, separators=(",", ":")))
+    elif args.find:
         result = find_pages(local_pdf(path, args.pdf).read_bytes(), args.find)
         print(json.dumps(result, ensure_ascii=False, separators=(",", ":")))
     elif args.inspect is not None:

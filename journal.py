@@ -4,6 +4,7 @@ import re
 
 import claims
 import review
+import support
 from manuscript import line, structure
 
 
@@ -23,7 +24,9 @@ def rtf_text(text):
 def references(path, draft, style):
     rows = {r["id"]: r["UT"] for r in review.read_table(path/"evidence.csv")}
     records, _ = review.imported(path)
-    citations = {key: rows[key] for key in claims.MARKER.findall(draft)}
+    rows.update({key: row["UT"] for key, (row, _) in support.resolve(path, draft).items()
+                 if key.startswith("B")})
+    citations = {key: rows[key] for key in claims.MARKER.findall(draft) if key[0] in "EB"}
     order = list(dict.fromkeys(citations.values()))
     if style == "author-year":
         order.sort(key=lambda u: tuple(records[u][k].casefold() for k in ("AU", "PY", "TI")))
@@ -79,7 +82,9 @@ def render(path, draft, profile):
     for name, paragraphs in sections:
         blocks.append(("h2", name))
         for para in paragraphs:
-            rendered = re.sub(r"\[\[E[1-9]\d*\]\](?:\s*\[\[E[1-9]\d*\]\])*", cite, para)
+            # Internal protocol and flow references stay in the audited master.
+            para = re.sub(r"\s*\[\[[MC][1-9]\d*\]\]", "", para).strip()
+            rendered = re.sub(r"\[\[[EB][1-9]\d*\]\](?:\s*\[\[[EB][1-9]\d*\]\])*", cite, para)
             blocks.append(("p", rendered))
     blocks.append(("h2", heading))
     blocks.extend(("ref", text) for text in entries)

@@ -86,7 +86,7 @@ def parse(data, name, fields=FIELDS):
         raise ValueError(f"{name} incomplete export (ER/EF)")
 
 
-def collect(path):
+def collect(path, *, extra=None):
     records, manifest, matches, seen = {}, [], [], {}
     for file in sorted((path / "raw").glob("*.txt")):
         data = file.read_bytes()
@@ -107,6 +107,17 @@ def collect(path):
             records[uid] = row
     if not records:
         raise ValueError("No raw/*.txt WoS exports")
+    if (path / "supplement.json").exists():
+        import supplement
+        details = supplement.load(path, records)
+        if extra is not None:
+            extra.update(details)
+    elif (path / "protocols").exists():
+        import prisma
+        history = prisma.versions(path)
+        if history and any(line.startswith("Supplement SHA256 ")
+                           for line in history[-1]["text"].splitlines()):
+            raise ValueError("Registered supplement is missing")
     for uid, row in records.items():
         for field in ("DI", "TI"):
             value = row[field].casefold()
@@ -122,17 +133,32 @@ def collect(path):
 
 
 def ingest(path):
-    records, manifest, matches = collect(path)
+    extra = {}
+    records, manifest, matches = collect(path, extra=extra)
+    if extra:
+        from research import reading_links
+        reading_links(path, extra["identifiers"])
     out = path / "generated"
     write_table(out / "records.csv", FIELDS, records.values())
     write_table(out / "manifest.csv", ["file", "count", "sha256"], manifest)
     write_table(out / "review_pairs.csv", ["first", "second", "field"], matches)
     total = sum(r["count"] for r in manifest)
-    print(f"Total={total} unique_UT={len(records)} repeated={total-len(records)} flags={len(matches)}")
+    if extra or (out / "supplement.json").exists():
+        from research import save
+        save(out / "supplement.json", extra)
+    print(f"Total={total} unique_UT={extra.get('primary',len(records))} "
+          f"repeated={total-extra.get('primary',len(records))} flags={len(matches)} "
+          f"additional={extra.get('added',0)}")
 
 
 def imported(path):
-    records, manifest, matches = collect(path)
+    extra = {}
+    records, manifest, matches = collect(path, extra=extra)
+    receipt = path / "generated/supplement.json"
+    if receipt.exists() or extra:
+        import json
+        if not receipt.exists() or json.loads(receipt.read_bytes()) != extra:
+            raise ValueError("Supplement changed. Review and import again.")
     saved = read_table(path / "generated/manifest.csv")
     if [(x["file"], x["sha256"], x["count"]) for x in saved] != [
             (x["file"], x["sha256"], str(x["count"])) for x in manifest]:
@@ -161,10 +187,13 @@ def audit(path):
         evidence[eid] = row
     draft = (path / "draft.md").read_text(encoding="utf-8-sig")
     errors.extend(claims.coverage(draft))
-    refs = re.findall(r"\[\[(E[1-9]\d*)\]\]", draft)
+    refs = claims.MARKER.findall(draft)
+    errors.extend(claims.support_errors(path, draft))
     if not refs or draft.count("[[") != len(refs) or draft.count("]]") != len(refs):
         errors.append("Missing or malformed evidence markers")
     for ref in sorted(set(refs)):
+        if not ref.startswith("E"):
+            continue
         e = evidence.get(ref)
         if (not e or e["UT"] not in records or e["verified"] != "yes"
                 or not (e["locator"] or "").strip() or not (e["finding"] or "").strip()
@@ -203,9 +232,22 @@ def normalize(path):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=["init", "import", "check", "normalize", "claims"])
+    parser.add_argument("action", choices=["init", "import", "check", "normalize", "claims",
+                                           "start", "status", "resume", "fetch", "preview-supplement"])
     parser.add_argument("project")
+    parser.add_argument("--id", help="Optional study ID for start")
+    parser.add_argument("--proposal", default="supplement.proposed.json",
+                        help="Study-relative manifest for preview-supplement")
+    parser.add_argument("--workers", type=int, choices=(1, 2), default=1)
+    parser.add_argument("--limit", type=int, default=5, help="Maximum public lookups per fetch")
+    parser.add_argument("--retry", action="store_true", help="Recheck previously unavailable sources")
     args = parser.parse_args()
+    if args.action in ("start", "status", "resume", "fetch", "preview-supplement"):
+        import research
+        try:
+            return research.main(args)
+        except (OSError, ValueError, KeyError) as exc:
+            parser.error(str(exc))
     if not re.fullmatch("[a-z0-9][a-z0-9_-]{0,63}", args.project):
         parser.error("Use a lowercase project slug")
     path = ROOT / args.project

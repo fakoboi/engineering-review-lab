@@ -1,4 +1,4 @@
-"""Versioned protocols and reconciled WoS-only selection counts."""
+"""Versioned protocols and reconciled primary and supplementary selection counts."""
 import argparse
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
@@ -176,10 +176,18 @@ def report(path, final=False):
     read = lambda name: review.read_table(path / name)
     searches = read("searches.csv")
     total = reconcile(read("generated/manifest.csv"), searches)
+    extra_file = path / "generated/supplement.json"
+    extra = json.loads(extra_file.read_bytes()) if extra_file.exists() else {}
+    primary = extra.get("primary", len(records))
     result = selection(set(records), read("decisions.csv"), read("reports.csv"))
-    if (path / "search-runs.csv").exists():
-        coverage = search_coverage(read("search-runs.csv"), searches, protocol["digest"])
-        if total != len(records):
+    if (path / "search-runs.csv").exists() or any(
+            line.startswith("Primary search SHA256 ") for line in protocol["text"].splitlines()):
+        original = protocol["digest"]
+        if extra:
+            import supplement
+            original = supplement.primary_protocol(path, protocol)
+        coverage = search_coverage(read("search-runs.csv"), searches, original)
+        if total != primary:
             raise ValueError("Repeated UT in declared disjoint search inputs")
         if final and coverage["missing"]:
             raise ValueError("Missing search runs: " + ", ".join(coverage["missing"]))
@@ -196,7 +204,11 @@ def report(path, final=False):
                 if any(item["next"] not in ("ready", "excluded", "not_retrieved", "extract")
                        for item in flow.status()):
                     raise ValueError("Unconfirmed workflow decisions")
-    return dict(protocol=protocol["digest"], raw_records=total, repeated_ut=total-len(records),
+    if extra:
+        secondary = sum(row["count"] for row in extra["runs"])
+        result.update(supplementary_raw=secondary, supplementary_unique=extra["added"],
+                      supplementary_duplicates=secondary-extra["added"], combined_raw=total+secondary)
+    return dict(protocol=protocol["digest"], raw_records=total, repeated_ut=total-primary,
                 screened_pool=len(records), possible_pairs=len(flags), **result)
 
 

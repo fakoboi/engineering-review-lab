@@ -7,6 +7,7 @@ import sys
 
 import claims
 import review
+import support
 from workflow import digest
 
 
@@ -31,6 +32,7 @@ def line(value):
 def compose(path, outline):
     """Generate a cited writing proposal; never replace a hand-edited draft."""
     evidence = {r["id"]: r for r in review.read_table(path/"evidence.csv")}
+    evidence.update(support.rows(path))
     parts = ["# " + line(outline["title"])]
     for section in outline["sections"]:
         parts.append("## " + line(section["heading"]))
@@ -96,6 +98,7 @@ def state(path, draft=None):
     rows = {r["id"]: r for r in evidence}
     if len(rows) != len(evidence):
         raise ValueError("Duplicate evidence")
+    secondary = support.resolve(path, draft)
     decisions = review.read_table(path/"decisions.csv")
     included = {r["UT"] for r in decisions if r["stage"] == "full" and r["decision"] == "include"}
     blocked = {r["UT"] for r in decisions if r["decision"] == "exclude"}
@@ -107,6 +110,11 @@ def state(path, draft=None):
     tasks = []
     for number, block in claims.paragraphs(draft):
         for ref in dict.fromkeys(claims.MARKER.findall(block)):
+            if ref in secondary:
+                row, source = secondary[ref]
+                tasks.append(dict(UT=row["UT"], evidence_id=ref, line=number, claim=block,
+                                  locator=row["locator"], source=source))
+                continue
             row = rows.get(ref, {})
             uid = row.get("UT")
             if (uid not in records or uid not in included or uid in blocked
@@ -120,7 +128,10 @@ def state(path, draft=None):
                               locator=row["locator"], source=excerpts[0]))
     # Bind the entire draft and context, including changes to section titles.
     inputs = ["protocol.md", "decisions.csv", "measurements.csv", "evidence.csv",
-              "excerpts.csv", "searches.csv", "reports.csv", "generated/manifest.csv"]
+              "excerpts.csv", "searches.csv", "reports.csv", "generated/manifest.csv",
+              "peer-review.json", "matched.json", "search-runs.csv"]
+    if secondary:
+        inputs.append("support.csv")
     files = [path/name for name in inputs if (path/name).is_file()]
     files += sorted((path/"protocols").glob("*.json"))
     if (path/"integrity").exists():
@@ -214,9 +225,16 @@ def audit_file(path, version):
 def submit(path, feedback):
     version = current(path)
     issues = validate(version, feedback)
+    import referee
+    active = referee.enabled(path)
+    if active and not issues:
+        referee.target(path)
+        referee.previous(path, version)
     file = audit_file(path, version)
     file.parent.mkdir(exist_ok=True)
     create(file, dict(feedback=feedback, checksum=digest(feedback)))
+    if active and not issues:
+        referee.queue(path)
     return issues
 
 
@@ -236,8 +254,10 @@ def gate(path):
 def export(path, profile):
     from journal import render
     from verify import check_study
+    import referee
 
     version = gate(path)
+    referee.gate(path, profile)
     check_study(path)
     texts = render(path, version["content"]["draft"], profile)
     if current(path) != version:
@@ -255,7 +275,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("project")
     sub = parser.add_subparsers(dest="action", required=True)
-    for action in ("compose", "submit", "export"):
+    for action in ("compose", "submit", "export", "referee-submit"):
         sub.add_parser(action).add_argument("file", type=Path)
     snap = sub.add_parser("snapshot")
     snap.add_argument("writer")
@@ -263,6 +283,7 @@ def main():
     sub.add_parser("packets")
     sub.add_parser("history")
     sub.add_parser("check")
+    sub.add_parser("referee-next")
     args = parser.parse_args()
     if not re.fullmatch("[a-z0-9][a-z0-9_-]{0,63}", args.project):
         parser.error("Invalid project slug")
@@ -280,9 +301,16 @@ def main():
             file.write_text(json.dumps(task, ensure_ascii=False, indent=2), encoding="utf8")
             print(file)
     elif args.action == "submit":
-        print(json.dumps(submit(path, load(args.file)), ensure_ascii=False, indent=2))
+        issues = submit(path, load(args.file))
+        import referee
+        result = referee.status(path) if not issues and referee.enabled(path) else issues
+        print(json.dumps(result, ensure_ascii=False, indent=2))
     elif args.action == "check":
         print(gate(path)["revision"])
+    elif args.action in ("referee-next", "referee-submit"):
+        import referee
+        result = referee.status(path) if args.action == "referee-next" else referee.submit(path, load(args.file))
+        print(json.dumps(result, ensure_ascii=False, indent=2))
     else:
         print(export(path, load(args.file)))
 

@@ -95,8 +95,20 @@ def run(path, get=fetch):
             time.sleep(1)
         rows.append(inspect(r, get))
     payload = dict(records=signature, checks=rows)
-    out = folder/(datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%f") + ".json")
-    with out.open("x", encoding="utf8") as stream:
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%f")
+    # Exclusive creation preserves earlier reports even on coarse Windows clocks.
+    # The suffix sorts after the original .json for gate() below.
+    for seq in range(10000):
+        suffix = f"_{seq:04d}" if seq else ""
+        out = folder / f"{stamp}{suffix}.json"
+        try:
+            stream = out.open("x", encoding="utf8")
+        except FileExistsError:
+            if seq == 9999:
+                raise
+            continue
+        break
+    with stream:
         json.dump(dict(payload=payload, checksum=digest(payload)), stream, indent=2, ensure_ascii=False)
     return out, rows
 

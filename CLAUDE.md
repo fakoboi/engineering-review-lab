@@ -1,1 +1,2 @@
-Read AGENTS.md and README.md. Use the same local CLI and evidence requirements. Use only the authorized task packet for each isolated reviewer. Never infer approval from a model response.
+Read AGENTS.md and README.md. For a review title or a request to resume, follow .claude/skills/engineering-review/SKILL.md. Use the same local CLI and evidence requirements. Use only the authorized task packet for each isolated reviewer. Never infer approval from a model response.
+For an existing review, read HANDOFF.md first. Check for a private study folder and its RESUME.md before starting any new work. A public checkout alone contains no pilot records. Never reconstruct private decisions from a progress report.

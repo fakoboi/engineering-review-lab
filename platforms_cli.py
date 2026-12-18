@@ -37,7 +37,7 @@ def prompt(host, task):
     if host == "claude":
         md = (ROOT / ".claude/agents" / (name.replace("_", "-") + ".md")).read_text(encoding="utf8")
         instruction = md.split("---", 2)[-1].strip()
-    if name != "wos_screener":
+    if name != "wos_screener" and not (name == "journal_referee" and "schema" in task["packet"]):
         fields = ["UT", *task["fields"]]
         instruction += f"\nReturn a JSON object with nonempty string fields {fields}. UT={task['UT']}."
         if name in ("wos_extractor", "wos_auditor"):
